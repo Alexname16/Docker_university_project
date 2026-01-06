@@ -1,0 +1,62 @@
+services:
+
+  auth:
+    build: ./authorization_module
+    ports:
+      - "5000:5000" 
+    volumes:
+      - shared_:/shared_data
+    networks:
+      - security_net
+    environment:
+      - STORAGE_SERVICE_URL=http://storage:5002   
+      - CREATING_SERVICE_URL=http://creating:5005 
+
+
+  creating:
+    build: ./creating_module
+    ports:
+      - "5005:5005"
+    networks:
+      - security_net
+    environment:
+      - AUTH_SERVICE_URL=http://localhost:5000   
+      - STORAGE_SERVICE_URL=http://storage:5002 
+
+
+  storage:
+    build: ./storage_module
+    ports:
+      - "5002:5002"
+    volumes:
+      - storage_:/data
+      - shared_:/shared_data 
+    networks:
+      - security_net
+  
+  user_client:
+    build: ./user
+
+    ports:
+      - "5001:5001"
+    networks:
+      - security_net
+
+ 
+
+  prometheus:
+    image: prom/prometheus:latest
+    ports:
+      - "9070:9090"
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml
+    networks:
+      - security_net
+
+volumes:
+  shared_:
+  storage_:
+
+networks:
+  security_net:
+    driver: bridge
