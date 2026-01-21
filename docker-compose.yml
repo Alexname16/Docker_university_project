@@ -9,6 +9,7 @@ services:
     networks:
       - security_net
     environment:
+      - TZ=Europe/Moscow
       - STORAGE_SERVICE_URL=http://storage:5002   
       - CREATING_SERVICE_URL=http://creating:5005 
 
@@ -20,6 +21,7 @@ services:
     networks:
       - security_net
     environment:
+      - TZ=Europe/Moscow
       - AUTH_SERVICE_URL=http://localhost:5000   
       - STORAGE_SERVICE_URL=http://storage:5002 
 
@@ -33,7 +35,9 @@ services:
       - shared_:/shared_data 
     networks:
       - security_net
-  
+    environment:
+      - TZ=Europe/Moscow
+
   user_client:
     build: ./user
 
@@ -52,6 +56,8 @@ services:
       - ./prometheus.yml:/etc/prometheus/prometheus.yml
     networks:
       - security_net
+    environment:
+      - TZ=Europe/Moscow
 
 volumes:
   shared_:

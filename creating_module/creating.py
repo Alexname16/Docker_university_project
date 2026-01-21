@@ -1,9 +1,15 @@
 from flask import Flask, request, jsonify, render_template_string
 import requests
 import os
+import time
+from collections import defaultdict
+from threading import Lock
 
 app = Flask(__name__)
 
+last_upload_times = defaultdict(float)
+upload_lock = Lock()
+UPLOAD_COOLDOWN = 5 
 
 STORAGE_SERVICE_URL = os.getenv('STORAGE_SERVICE_URL', 'http://storage:5002')
 
@@ -259,28 +265,81 @@ HTML_TEMPLATE = '''
 def home():
     return render_template_string(HTML_TEMPLATE)
 
+def check_upload_cooldown(client_ip):
+    
+    current_time = time.time()
+    
+    with upload_lock:
+        last_time = last_upload_times.get(client_ip, 0)
+        
+        if current_time - last_time < UPLOAD_COOLDOWN:
+            wait_time = UPLOAD_COOLDOWN - int(current_time - last_time)
+            return False, wait_time
+        
+     
+        last_upload_times[client_ip] = current_time
+        return True, 0
+
 @app.route('/api/upload-real', methods=['POST'])
 def api_upload_real():
     if 'mp3_file' not in request.files:
         return jsonify({'success': False, 'error': 'Файл не выбран'}), 400
 
+    # Получаем реальный файл
+    mp3_file = request.files['mp3_file']
     command_text = request.form.get('command_text', 'default command')
     sender_ip = request.headers.get('X-Forwarded-For', request.remote_addr)
-    simulated_audio = "simulated_audio_data_for_demo"
-
+    
     try:
+        # Читаем байты файла
+        audio_bytes = mp3_file.read()
+        
+        # Кодируем в base64 для передачи через JSON
+        import base64
+        audio_data_b64 = base64.b64encode(audio_bytes).decode('utf-8')
+        
+        # Отправляем реальные данные
         resp = requests.post(
             f"{STORAGE_SERVICE_URL}/upload",
             json={
                 'command_text': command_text,
-                'audio_data_b64': simulated_audio,
+                'audio_data_b64': audio_data_b64,  # ← РЕАЛЬНЫЕ ДАННЫЕ ФАЙЛА
                 'device_id': 'web_user',
                 'sender_ip': sender_ip
             }
         )
         return resp.json(), resp.status_code
     except Exception as e:
-        return jsonify({'success': False, 'error': 'Не могу связаться со storage'}), 500
+        with upload_lock:
+            if sender_ip in last_upload_times:
+                del last_upload_times[sender_ip]
+        
+        return jsonify({'success': False, 'error': f'Ошибка обработки файла: {str(e)}'}), 500
+
+@app.route('/api/upload-status', methods=['GET'])
+def get_upload_status():
+    client_ip = request.headers.get('X-Forwarded-For', request.remote_addr)
+    if ',' in client_ip:
+        client_ip = client_ip.split(',')[0].strip()
+    
+    current_time = time.time()
+    last_time = last_upload_times.get(client_ip, 0)
+    
+    if current_time - last_time < UPLOAD_COOLDOWN:
+        wait_time = UPLOAD_COOLDOWN - int(current_time - last_time)
+        return jsonify({
+            'on_cooldown': True,
+            'wait_time': wait_time,
+            'last_upload': last_time,
+            'current_time': current_time
+        })
+    
+    return jsonify({
+        'on_cooldown': False,
+        'wait_time': 0,
+        'last_upload': last_time if last_time > 0 else None
+    })
 
 if __name__ == '__main__':
-    app.run(host='0.0.0.0', port=5005)
+    print(f"Сервис создания файлов запущен. Ограничение: {UPLOAD_COOLDOWN} секунд между загрузками.")
+    app.run(host='0.0.0.0', port=5005, debug=True)
